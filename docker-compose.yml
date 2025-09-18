@@ -1,0 +1,108 @@
+version: '3.8'
+
+services:
+  # MySQL Database
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: agilopedia_dev
+      MYSQL_USER: agilopedia_user
+      MYSQL_PASSWORD: ${DB_PASSWORD:-devpassword123}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpassword123}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./api/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+    command: --default-authentication-plugin=mysql_native_password
+    ports:
+      - "3307:3306"  # Use port 3307 externally, 3306 internally
+
+  # Flask API
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    working_dir: /app
+    restart: unless-stopped
+    environment:
+      APP_ENV: development
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-jwt-secret-key-change-in-production}
+      DATABASE_URL: mysql+pymysql://agilopedia_user:${DB_PASSWORD:-devpassword123}@db:3306/agilopedia_dev?ssl_disabled=1
+      DB_PASSWORD: ${DB_PASSWORD:-devpassword123}  # Add this for entrypoint script
+      EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      FLASK_ENV: development           # enable debugger/reload
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+      
+        condition: service_healthy
+    networks:
+      - app-network
+    volumes:
+      - ./api/app:/app/app
+      - ./api/logs:/app/logs
+    ports:
+      - "5000:5000"
+    entrypoint: []
+    command: ["bash", "-c", "until mysql -h db -u agilopedia_user -p${DB_PASSWORD} agilopedia_dev --skip-ssl -e 'SELECT 1' >/dev/null 2>&1; do echo 'Waiting for MySQL...'; sleep 5; done && echo 'MySQL is ready!' && python setup_db.py && python -c 'from app.run import run; run.run(host=\"0.0.0.0\", port=5000, debug=True)'"]
+  
+  # React UI
+  ui:
+    build:
+      context: ./ui
+      dockerfile: Dockerfile
+      target: development
+    container_name: agilopedia-ui-dev
+    ports:
+      - "3000:3000"  # Vite dev server port
+    environment:
+      - VITE_GA_MEASUREMENT_ID=${VITE_GA_MEASUREMENT_ID:-G-GFH66L7155}
+      - VITE_API_BASE_URL=/api  # Use Vite proxy for browser requests
+      - VITE_APP_URL=http://localhost:3000
+      - VITE_APP_NAME=${VITE_APP_NAME:-Agilopedia}
+      - VITE_APP_DOMAIN=${VITE_APP_DOMAIN:-localhost}
+      - VITE_CONTACT_EMAIL=${VITE_CONTACT_EMAIL:-contact-us@agilopedia.com}
+      - VITE_SUPPORT_EMAIL=${VITE_SUPPORT_EMAIL:-contact-us@agilopedia.com}
+      - VITE_ENABLE_ANALYTICS=${VITE_ENABLE_ANALYTICS:-false}  # Disable in dev
+      - VITE_ENABLE_EARLY_ACCESS=${VITE_ENABLE_EARLY_ACCESS:-true}
+      - VITE_ENABLE_BLOG=${VITE_ENABLE_BLOG:-true}
+      - DOCKER_ENV=true
+    networks:
+      - app-network
+    volumes:
+      - ./ui/src:/app/src  # Mount source code for live reloading
+      - ./ui/public:/app/public
+      - ./ui/index.html:/app/index.html
+      - ./ui/vite.config.ts:/app/vite.config.ts
+      - ./ui/vite.config.docker.ts:/app/vite.config.docker.ts
+      - ./ui/package.json:/app/package.json
+      - ./ui/tailwind.config.js:/app/tailwind.config.js
+      - ./ui/tsconfig.json:/app/tsconfig.json
+      - ./ui/tsconfig.app.json:/app/tsconfig.app.json
+      - ./ui/tsconfig.node.json:/app/tsconfig.node.json
+      - ./ui/postcss.config.js:/app/postcss.config.js
+      - ui_node_modules:/app/node_modules  # Persist node_modules
+    depends_on:
+      - api
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3000"]
+
+volumes:
+  mysql_data:
+  ui_node_modules:
+
+networks:
+  app-network:
+    driver: bridge

@@ -1,0 +1,53 @@
+version: '3.8'
+
+# Production overrides for docker-compose.yml
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.prod.yml up
+
+services:
+  # Database - Production settings
+  db:
+    environment:
+      MYSQL_DATABASE: agilopedia_prod
+    volumes:
+      - mysql_prod_data:/var/lib/mysql
+    
+  # API - Production settings  
+  api:
+    environment:
+      APP_ENV: production
+      DATABASE_URL: mysql+pymysql://agilopedia_user:${DB_PASSWORD}@db:3306/agilopedia_prod?ssl_disabled=1
+    build:
+      target: production
+    # Remove volume mounts for security
+    volumes:
+      - ./api/logs:/app/logs
+    
+  # UI - Production build
+  ui:
+    build:
+      target: production
+    ports:
+      - "80:80"
+    # Remove volume mounts
+    volumes: []
+    
+  # Nginx for SSL termination and load balancing (optional)
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/prod.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - api
+      - ui
+    networks:
+      - app-network
+
+volumes:
+  mysql_prod_data:
+
+networks:
+  app-network:
+    driver: bridge
